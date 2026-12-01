@@ -1,17 +1,18 @@
 Package: MUREN
 Type: Package
 Title: RNA-Seq MUltiple REference Normalizer (MUREN)
-Version: 0.2.0
+Version: 1.3.0
+Date: 2026-12-01
 Author: Yance Feng
 Maintainer: Yance Feng <yang_feng@163.com>
 Description: An Accurate RNA-seq Transcript Quantification Method 
     Preserving Biological Asymmetric Differentiation.
-License: GPL v3
+License: GPL-3
 Encoding: UTF-8
 LazyData: true
 RoxygenNote: 7.2.3
 Depends:
-    R (>= 2.10)
+    R (>= 4.0.2)
 Imports:
     doSNOW,
     assertthat,
@@ -20,7 +21,8 @@ Imports:
     magrittr,
     MASS,
     matrixStats,
-    parallel
+    parallel,
+    stats
 Collate: 
     'utils.R'
     'norm.R'

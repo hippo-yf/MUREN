@@ -122,6 +122,17 @@ GPL-3
 
 ## Change Logs
 
+### version 1.3.0 (2026-12-01)
+
+- Run a single worker locally and integrate double-parameter fits in bounded
+  gene blocks, storing regression coefficients instead of all fitted values.
+- Fix single-reference and single-sample normalization.
+- Make double-parameter filtering consistent across input types.
+- Validate return types, references, and unsupported method combinations.
+- Clean up parallel workers on errors and add regression tests.
+- Document outputs and example data; standardize package metadata.
+- Require R >= 4.0.2.
+
 ### version 0.2.0 (2023-02-27)
 
 - fix bug of double-parameter model

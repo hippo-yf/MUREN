@@ -11,7 +11,7 @@
 #'   Or, 'saturated' selects all samples as references.
 #'
 #' @param pairwise_method string. \code{lts} (Least Trimmed Squares regression)
-#'   or \code{mode}
+#'   or \code{mode}. The double parameter form requires \code{lts}.
 #' @param single_param logical. single parameter form (scaling) or double paramter
 #' form (non-linear)
 #' @param res_return type of values returned. \code{counts} (normalized counts),
@@ -24,6 +24,7 @@
 #' @param maxiter integer. the maximum number of iterations
 #'   in the median polish.
 #' @param workers integer. the number of nodes in the parallel cluster (\code{snow}).
+#'   With \code{workers = 1}, computation runs in the calling R process.
 #' @param ... additional parameters passing on to \code{pairwise_method}
 #'
 #' @details
@@ -40,6 +41,10 @@
 #' or \code{mode} are applicable. Double parameter form
 #' (\code{single_param = FALSE}) (slower) is a non-linear (power function)
 #' normalization.
+#' With filtering enabled, the double parameter form returns only genes passing
+#' the filter, including their annotations. The single parameter form estimates
+#' coefficients on filtered genes and returns all genes. At least two genes
+#' (three for the double parameter form) must remain for estimation.
 #'
 #' The returned scaling coeff (\code{res_return = 'scaling_coeff'}), which is
 #' counterpart of library size, should divide
@@ -48,7 +53,15 @@
 #'
 #' Parallel computation is implemented with \code{doSNOW} and its dependencies.
 #'
-#' @return depends \code{res_return}
+#' @return For \code{counts} or \code{log_counts}, a matrix or data.frame matching
+#'   the input type, with samples in columns and genes in rows. Sample names,
+#'   row names, and non-numeric annotation columns are preserved. The single
+#'   parameter form returns all input rows; the double parameter form returns
+#'   only rows passing the filter when \code{filter_gene = TRUE}.
+#'   Counts are normalized on the original scale; log counts are
+#'   \code{log2(counts + 1)}. For \code{scaling_coeff}, a numeric vector with one
+#'   divisor per sample, named by sample column names when present, is returned.
+#'   Dividing each raw sample column by its coefficient gives normalized counts.
 #'
 #' @examples
 #' # A rat toxicogenomics RNA-seq data
@@ -105,11 +118,23 @@ muren_norm <- function(reads,
 
 
   ##  check params
+  # Iteration variables are bound by foreach during evaluation.
+  task = block = NULL
 
-  assert_that(is.logical(single_param))
+  assert_that(is.logical(single_param), length(single_param) == 1L,
+              !is.na(single_param))
+  assert_that(is.logical(filter_gene), length(filter_gene) == 1L,
+              !is.na(filter_gene))
 
   assert_that(is.character(pairwise_method))
-  assert_that(any(pairwise_method %in% c('lts', 'mode')))
+  assert_that(length(pairwise_method) == 1L,
+              pairwise_method %in% c('lts', 'mode'))
+  assert_that(is.character(res_return), length(res_return) == 1L,
+              res_return %in% c('counts', 'log_counts', 'scaling_coeff'))
+  if (!single_param && res_return == 'scaling_coeff')
+    stop("scaling_coeff requires single_param = TRUE")
+  if (!single_param && pairwise_method != 'lts')
+    stop("single_param = FALSE requires pairwise_method = 'lts'")
 
   assert_that(maxiter > 0 & is.wholenumber(maxiter))
   assert_that(workers > 0 & is.wholenumber(workers))
@@ -132,16 +157,20 @@ muren_norm <- function(reads,
   }
 
 
-  reads = raw_reads %>%
-    extract(, i_sample) %>%
-    as.matrix
+  reads = as.matrix(raw_reads[, i_sample, drop = FALSE])
+  assert_that(ncol(reads) > 0L, is.numeric(reads),
+              all(is.finite(reads)), all(reads >= 0),
+              msg = "reads must contain finite, non-negative numeric sample counts")
 
   # filter the low reads counts genes in param estimation
-  i_gene = filter_gene_l(reads, trim)
+  i_gene = if (filter_gene) filter_gene_l(reads, trim) else rep(TRUE, nrow(reads))
 
   if(filter_gene){
-    reads %<>% extract(i_gene, )
+    reads = reads[i_gene, , drop = FALSE]
   }
+  min_genes = if (single_param) 2L else 3L
+  if (nrow(reads) < min_genes)
+    stop(sprintf("At least %d genes must remain for parameter estimation", min_genes))
 
   log_raw_reads_mx = reads %>% lg
 
@@ -152,6 +181,7 @@ muren_norm <- function(reads,
 
 
   REFSERR = "Bad specification of references !"
+  if (length(refs) == 0L || anyNA(refs)) stop(REFSERR)
 
   # specify reference strategy
 
@@ -204,7 +234,9 @@ muren_norm <- function(reads,
 
   # is.character(refs) == FALSE
 
-  else if (all(is.wholenumber(refs))) {
+  else if (is.numeric(refs) && all(is.finite(refs)) &&
+           all(is.wholenumber(refs)) && all(refs >= 1)) {
+    refs = unique(as.integer(refs))
 
     # integer refs
     if (max(refs) <= n_exp){
@@ -269,17 +301,25 @@ muren_norm <- function(reads,
       get_tasks(k, reg_wapper, refs[[k]])
     )))
 
-  # regressions in parallel
-  cl <- parallel::makeCluster(workers, type = "SOCK")
-  doSNOW::registerDoSNOW(cl)
+  # A single worker runs locally, avoiding socket startup and data copies.
+  run_tasks = foreach::`%do%`
+  if (workers > 1L) {
+    cl <- parallel::makeCluster(min(workers, length(task_quene)), type = "SOCK")
+    on.exit({
+      parallel::stopCluster(cl)
+      foreach::registerDoSEQ()
+    }, add = TRUE)
+    doSNOW::registerDoSNOW(cl)
+    run_tasks = foreach::`%dopar%`
+  }
 
-  res_pairwise <-  foreach(
+  res_pairwise <- run_tasks(foreach(
     task = iter(task_quene),
-    .packages = c("MASS"),
     .combine = cbind,
     .export = c("log_raw_reads_mx", "reg_sp", "reg_dp", "mode_sp")
-  ) %dopar%
-    eval(task)
+  ), eval(task))
+  res_pairwise = matrix(res_pairwise,
+                        nrow = if (single_param) 1L else 2L)
 
 
 
@@ -292,26 +332,7 @@ muren_norm <- function(reads,
   # then remove the unused refs.
 
 
-  # Skip median polish if there is one ref
-  if (refs %>% sapply(length) %>% max == 1){
-
-    # transform to raw scale
-    fitted_reads  = ep(fitted_reads)
-    # 0 -> 0
-
-    # fitted_reads[abs(log_raw_reads_mx) < TOL] = 0
-
-    rownames(fitted_reads) = NULL
-    colnames(fitted_reads) = colnames(reads)
-
-    t = raw_reads %>%
-      sapply(is.numeric) %>%
-      not %>%
-      extract(raw_reads, .) %>%
-      cbind(fitted_reads)
-
-    return(t)
-  }
+  # A one-row reference matrix also works with median polish.
 
   # locations in rs_mx
   locations = rep(0, length(task_quene))
@@ -334,17 +355,25 @@ muren_norm <- function(reads,
     # alpha_dp = matrix(coeffs[1,], byrow = T, nrow = length(used_refs))
     # beta_dp = matrix(coeffs[2,], byrow = T, nrow = length(used_refs))
 
-    polished_mx = foreach(
-      n = 1:n_gene,
+    # Bound predictions to roughly 8 MiB per worker (at most 256 genes),
+    # rather than materializing genes x samples x references for every worker.
+    block_size = max(1L, min(256L, floor(1048576 / ncol(res_pairwise))))
+    gene_blocks = split(seq_len(n_gene), ceiling(seq_len(n_gene) / block_size))
+    blocks = lapply(gene_blocks, function(i) log_raw_reads_mx[i, , drop = FALSE])
+    sample_indices = rep(seq_len(n_exp), lengths(refs))
+    polished_mx = run_tasks(foreach(
+      block = blocks,
       .combine = rbind,
-      .export = c("polish_one_gene")
-    ) %dopar%
-      polish_one_gene(
-        res_pairwise[n,], # pre-normalized log counts
+      .noexport = c("log_raw_reads_mx", "blocks"),
+      .export = c("polish_one_gene", "polish_block")
+    ), polish_block(
+        block,
+        res_pairwise,
+        sample_indices,
         n_exp,
         locations,
         unused_refs,
-        maxiter)
+        maxiter))
 
     # 0 -> 0 when dp
     polished_mx[log_raw_reads_mx < TOL | polished_mx < 0] = 0
@@ -356,7 +385,6 @@ muren_norm <- function(reads,
 
 
   }
-  parallel::stopCluster(cl)
 
 
   if(single_param){
@@ -375,7 +403,8 @@ muren_norm <- function(reads,
       return(1/coef_sp)
     }
 
-    polished_mx =  as.matrix(raw_reads[, i_sample]) %*% diag(coef_sp)
+    polished_mx = sweep(as.matrix(raw_reads[, i_sample, drop = FALSE]),
+                        2, coef_sp, "*")
 
     if(res_return == 'log_counts'){
       polished_mx = lg(polished_mx)
@@ -399,13 +428,8 @@ muren_norm <- function(reads,
   if(is.data.frame(raw_reads)){
     i_count = sapply(raw_reads, is.numeric)
     if(!all(i_count)){
-      res = raw_reads
-      if(single_param){
-        res[, i_count] = polished_mx
-      }
-      else{
-        res[i_gene, i_count] = polished_mx
-      }
+      res = if (single_param) raw_reads else raw_reads[i_gene, , drop = FALSE]
+      res[, i_count] = as.data.frame(polished_mx)
 
 
       return(res)

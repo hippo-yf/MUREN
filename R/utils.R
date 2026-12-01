@@ -35,27 +35,35 @@ reg_sp <- function(
 ) {
 
 
-  ltsreg(s_r - s_k ~ 1, ...)$coefficients[1]
+  MASS::ltsreg(s_r - s_k ~ 1, ...)$coefficients[1]
 }
 
 
 # mode
 mode_sp <- function(s_k, s_r, ...){
-  d = density(s_r - s_k, ...)
+  d = stats::density(s_r - s_k, ...)
   d$x[which.max(d$y)]
 }
-
-# pairwise regressions return fitted values
-# it is expansive
-# except the sp case
-
 
 # double parameter regression
 
 reg_dp <- function(s_k, s_r, ...) {
 
-  ltsreg(s_r ~ s_k, ...)$fitted.values
+  # Store two coefficients instead of one fitted value per gene.
+  MASS::ltsreg(s_r ~ s_k, ...)$coefficients
 
+}
+
+# Reconstruct and integrate fitted values in bounded gene blocks. The largest
+# temporary prediction matrix is block_size x number_of_pairwise_fits.
+polish_block <- function(block, coefficients, sample_indices, n_exp,
+                         locations, unused_refs, maxiter) {
+  fitted = block[, sample_indices, drop = FALSE]
+  for (j in seq_len(ncol(fitted)))
+    fitted[, j] = coefficients[1L, j] + coefficients[2L, j] * fitted[, j]
+  matrix(vapply(seq_len(nrow(block)), function(i)
+    polish_one_gene(fitted[i, ], n_exp, locations, unused_refs, maxiter),
+    numeric(n_exp)), ncol = n_exp, byrow = TRUE)
 }
 
 # tasks for sample k
@@ -96,10 +104,10 @@ polish_coeff <-
 
     # remove unused refs (rows)
     if (length(unused_refs) > 0)
-      rs_mx = rs_mx[-unused_refs,]
+      rs_mx = rs_mx[-unused_refs, , drop = FALSE]
 
     # medpolish
-    m = medpolish(rs_mx,
+    m = stats::medpolish(rs_mx,
                   na.rm = TRUE,
                   trace.iter = FALSE,
                   maxiter = maxiter)
@@ -129,10 +137,10 @@ polish_one_gene <-
 
   # remove unused refs (rows)
   if (length(unused_refs) > 0)
-    rs_mx = rs_mx[-unused_refs,]
+    rs_mx = rs_mx[-unused_refs, , drop = FALSE]
 
   # medpolish
-  m = medpolish(rs_mx, na.rm = TRUE, trace.iter = FALSE, maxiter = maxiter)
+  m = stats::medpolish(rs_mx, na.rm = TRUE, trace.iter = FALSE, maxiter = maxiter)
 
   # return polished sample (column) effects
   m$overall + m$col

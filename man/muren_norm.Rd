@@ -25,7 +25,7 @@ muren_norm(
 Or, 'saturated' selects all samples as references.}
 
 \item{pairwise_method}{string. \code{lts} (Least Trimmed Squares regression)
-or \code{mode}}
+or \code{mode}. The double parameter form requires \code{lts}.}
 
 \item{single_param}{logical. single parameter form (scaling) or double paramter
 form (non-linear)}
@@ -43,12 +43,21 @@ all samples}
 \item{maxiter}{integer. the maximum number of iterations
 in the median polish.}
 
-\item{workers}{integer. the number of nodes in the parallel cluster (\code{snow}).}
+\item{workers}{integer. the number of nodes in the parallel cluster (\code{snow}).
+With \code{workers = 1}, computation runs in the calling R process.}
 
 \item{...}{additional parameters passing on to \code{pairwise_method}}
 }
 \value{
-depends \code{res_return}
+For \code{counts} or \code{log_counts}, a matrix or data.frame matching
+the input type, with samples in columns and genes in rows. Sample names,
+row names, and non-numeric annotation columns are preserved. The single
+parameter form returns all input rows; the double parameter form returns
+only rows passing the filter when \code{filter_gene = TRUE}.
+Counts are normalized on the original scale; log counts are
+\code{log2(counts + 1)}. For \code{scaling_coeff}, a numeric vector with one
+divisor per sample, named by sample column names when present, is returned.
+Dividing each raw sample column by its coefficient gives normalized counts.
 }
 \description{
 MUltiple REference Normalizer (MUREN) of RNA-seq counts.
@@ -67,6 +76,10 @@ is a scaling normalization, in this case, \code{lts} (Least Trimmed Squares regr
 or \code{mode} are applicable. Double parameter form
 (\code{single_param = FALSE}) (slower) is a non-linear (power function)
 normalization.
+With filtering enabled, the double parameter form returns only genes passing
+the filter, including their annotations. The single parameter form estimates
+coefficients on filtered genes and returns all genes. At least two genes
+(three for the double parameter form) must remain for estimation.
 
 The returned scaling coeff (\code{res_return = 'scaling_coeff'}), which is
 counterpart of library size, should divide

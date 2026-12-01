@@ -4,15 +4,22 @@
 
 # Session Data files
 .RData
+.RDataTmp
+Rplots.pdf
 
 # Example code in package build process
 *-Ex.R
 
 # Output files from R CMD build
 /*.tar.gz
+/*.zip
 
 # Output files from R CMD check
 /*.Rcheck/
+*.Rout
+*.Rout.fail
+*.Rout.save
+00LOCK*/
 
 # RStudio files
 .Rproj.user/
@@ -35,4 +42,12 @@ vignettes/*.pdf
 # Shiny token, see https://shiny.rstudio.com/articles/shinyapps.html
 rsconnect/
 
+# Editor temporary files
+*~
+*.swp
+*.swo
 
+# Operating system metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
